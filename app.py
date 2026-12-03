@@ -709,9 +709,11 @@ async def duma_upload_bill_attachment(law_id: int, file: UploadFile = File(...),
 def duma_get_bill_attachment(law_id: int, attachment_id: int, user: dict = Depends(auth_user)):
     data, mime, filename = core.get_duma_bill_attachment(user["id"], law_id, attachment_id)
     from urllib.parse import quote
+    if data.startswith(b"%PDF-"):
+        mime = "application/pdf"
     previewable = (mime == "application/pdf" or mime in (
         "image/jpeg", "image/png", "image/gif", "image/webp", "image/avif", "image/bmp",
-        "text/plain", "text/csv", "application/json"
+        "text/plain", "text/csv", "application/json", "application/xml", "text/xml"
     ) or mime.startswith("audio/") or mime.startswith("video/"))
     disposition = "inline" if previewable else "attachment"
     return Response(content=data, media_type=mime, headers={
