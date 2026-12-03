@@ -1152,9 +1152,10 @@ async def duma_upload_bill_attachment(law_id: int, file: UploadFile = File(...),
 def duma_get_bill_attachment(law_id: int, attachment_id: int, user: dict = Depends(auth_user)):
     data, mime, filename = core.get_duma_bill_attachment(user["id"], law_id, attachment_id)
     from urllib.parse import quote
-    safe_inline = (mime == "application/pdf" or mime.startswith("image/") or
+    safe_inline = (mime == "application/pdf" or
+                   mime in ("image/jpeg", "image/png", "image/gif", "image/webp", "image/avif", "image/bmp") or
                    mime.startswith("audio/") or mime.startswith("video/") or
-                   mime.startswith("text/plain") or mime in ("text/csv", "application/json"))
+                   mime in ("text/plain", "text/csv", "application/json"))
     disposition = "inline" if safe_inline else "attachment"
     return Response(content=data, media_type=mime, headers={
         "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(filename)}",
