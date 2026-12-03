@@ -1136,6 +1136,32 @@ def duma_submit_law(session_id: int, payload: DumaLawCreate, user: dict = Depend
     return {"ok": True, "law": core.duma_submit_law(user["id"], session_id, payload.title, payload.description)}
 
 
+@app.post("/api/duma/laws/{law_id}/attachments")
+async def duma_upload_bill_attachment(law_id: int, file: UploadFile = File(...),
+                                      user: dict = Depends(auth_user)):
+    core.require_deputy(user)
+    data = await file.read(50 * 1024 * 1024 + 1)
+    if len(data) > 50 * 1024 * 1024:
+        raise DKDError(413, "Размер файла не должен превышать 50 МБ.")
+    return {"ok": True, "attachment": core.upload_duma_bill_attachment(
+        user["id"], law_id, data, file.filename or "attachment", file.content_type or ""
+    )}
+
+
+@app.get("/api/duma/laws/{law_id}/attachments/{attachment_id}")
+def duma_get_bill_attachment(law_id: int, attachment_id: int, user: dict = Depends(auth_user)):
+    data, mime, filename = core.get_duma_bill_attachment(user["id"], law_id, attachment_id)
+    from urllib.parse import quote
+    safe_inline = (mime == "application/pdf" or mime.startswith("image/") or
+                   mime.startswith("audio/") or mime.startswith("video/") or
+                   mime.startswith("text/plain") or mime in ("text/csv", "application/json"))
+    disposition = "inline" if safe_inline else "attachment"
+    return Response(content=data, media_type=mime, headers={
+        "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(filename)}",
+        "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store",
+    })
+
+
 @app.post("/api/duma/laws/{law_id}/vote")
 def duma_vote_law(law_id: int, payload: DumaLawVote, user: dict = Depends(auth_user)):
     core.require_deputy(user)
