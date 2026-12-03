@@ -9,9 +9,9 @@ import logging
 import os
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, Header, Request
+from fastapi import Depends, FastAPI, Header, Request, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 import core
@@ -692,6 +692,32 @@ def duma_close_session(session_id: int, user: dict = Depends(auth_user)):
 def duma_submit_law(session_id: int, payload: DumaLawCreate, user: dict = Depends(auth_user)):
     core.require_deputy(user)
     return {"ok": True, "law": core.duma_submit_law(user["id"], session_id, payload.title, payload.description)}
+
+
+@app.post("/api/duma/laws/{law_id}/attachments")
+async def duma_upload_bill_attachment(law_id: int, file: UploadFile = File(...), user: dict = Depends(auth_user)):
+    core.require_deputy(user)
+    data = await file.read(50 * 1024 * 1024 + 1)
+    if len(data) > 50 * 1024 * 1024:
+        raise DKDError(413, "Размер файла не должен превышать 50 МБ.")
+    return {"ok": True, "attachment": core.upload_duma_bill_attachment(
+        user["id"], law_id, data, file.filename or "attachment"
+    )}
+
+
+@app.get("/api/duma/laws/{law_id}/attachments/{attachment_id}")
+def duma_get_bill_attachment(law_id: int, attachment_id: int, user: dict = Depends(auth_user)):
+    data, mime, filename = core.get_duma_bill_attachment(user["id"], law_id, attachment_id)
+    from urllib.parse import quote
+    previewable = (mime == "application/pdf" or mime in (
+        "image/jpeg", "image/png", "image/gif", "image/webp", "image/avif", "image/bmp",
+        "text/plain", "text/csv", "application/json"
+    ) or mime.startswith("audio/") or mime.startswith("video/"))
+    disposition = "inline" if previewable else "attachment"
+    return Response(content=data, media_type=mime, headers={
+        "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(filename)}",
+        "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store",
+    })
 
 
 @app.post("/api/duma/laws/{law_id}/vote")
