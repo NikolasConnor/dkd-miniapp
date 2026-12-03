@@ -3508,6 +3508,82 @@ def duma_vote_impeachment(actor_id: int, vote: str) -> dict:
     return {"ok": True, "impeachment": motion}
 
 
+def _duma_bill_author_id(events: list[dict], law_id: int) -> int | None:
+    for event in events:
+        if event.get("action") != "duma_law_submitted":
+            continue
+        try:
+            payload = json.loads(event.get("details") or "{}")
+            if int(payload.get("law_id", 0)) == int(law_id):
+                return int(event.get("actor_user_id") or 0) or None
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def upload_duma_bill_attachment(actor_id: int, law_id: int, data: bytes, filename: str) -> dict:
+    require_deputy({"id": int(actor_id)})
+    if not data:
+        raise DKDError(422, "Файл пуст.")
+    if len(data) > 50 * 1024 * 1024:
+        raise DKDError(413, "Размер файла не должен превышать 50 МБ.")
+    events = _duma_events()
+    if _duma_bill_author_id(events, law_id) is None:
+        raise DKDError(404, "Законопроект не найден.")
+    law = one(db().table("laws").select("id").eq("id", int(law_id)).limit(1),
+              "Не удалось проверить законопроект.")
+    if not law:
+        raise DKDError(404, "Законопроект не найден.")
+    safe_name = os.path.basename(str(filename or "attachment").replace("\\", "/"))
+    safe_name = re.sub(r"[\\x00-\\x1f\\x7f]", "", safe_name).strip()[:240] or "attachment"
+    import mimetypes
+    mime = (mimetypes.guess_type(safe_name)[0] or "application/octet-stream").lower()
+    path = f"{int(law_id)}/{uuid.uuid4().hex}"
+    try:
+        db().storage.from_("duma-bill-files").upload(
+            path=path, file=data,
+            file_options={"content-type": mime, "upsert": "false"}
+        )
+    except Exception as exc:
+        log.exception("Duma bill attachment upload failed")
+        raise db_error(exc, "Не удалось загрузить приложение к законопроекту.") from exc
+    try:
+        inserted = execute(db().table("duma_bill_attachments").insert({
+            "law_id": int(law_id), "owner_user_id": int(actor_id),
+            "storage_path": path, "original_filename": safe_name,
+            "mime_type": mime, "size_bytes": len(data),
+        }), "Не удалось зарегистрировать приложение к законопроекту.")
+        if not inserted:
+            raise DKDError(502, "Не удалось сохранить приложение.")
+    except Exception:
+        try:
+            db().storage.from_("duma-bill-files").remove([path])
+        except Exception:
+            log.exception("Could not clean up attachment %s", path)
+        raise
+    audit(int(actor_id), "duma_bill_attachment_uploaded", None,
+          json.dumps({"law_id": int(law_id), "attachment_id": int(inserted[0]["id"])}, ensure_ascii=False))
+    return {"id": int(inserted[0]["id"]), "law_id": int(law_id), "filename": safe_name,
+            "mime_type": mime, "size_bytes": len(data)}
+
+
+def get_duma_bill_attachment(actor_id: int, law_id: int, attachment_id: int) -> tuple[bytes, str, str]:
+    require_deputy({"id": int(actor_id)})
+    if _duma_bill_author_id(_duma_events(), law_id) is None:
+        raise DKDError(404, "Законопроект не найден.")
+    item = one(db().table("duma_bill_attachments").select(
+        "id,law_id,storage_path,original_filename,mime_type"
+    ).eq("id", int(attachment_id)).eq("law_id", int(law_id)).limit(1),
+       "Не удалось найти приложение.")
+    if not item:
+        raise DKDError(404, "Приложение не найдено.")
+    try:
+        data = db().storage.from_("duma-bill-files").download(item["storage_path"])
+    except Exception as exc:
+        raise db_error(exc, "Не удалось открыть приложение.") from exc
+    return data, str(item.get("mime_type") or "application/octet-stream"), str(item.get("original_filename") or "attachment")
+
+
 def duma_list(user: dict) -> dict:
     require_deputy(user)
     events = _duma_events()
@@ -3561,7 +3637,22 @@ def duma_list(user: dict) -> dict:
         session = by_session.get(meta["session_id"])
         if session:
             session["laws"].append(law)
-    return {"sessions": sessions[::-1], "laws": [law for law in laws if int(law["id"]) in submitted]}
+    visible_laws = [law for law in laws if int(law["id"]) in submitted]
+    law_ids = [int(law["id"]) for law in visible_laws]
+    attachment_map: dict[int, list[dict]] = {}
+    if law_ids:
+        attachments = rows(db().table("duma_bill_attachments").select(
+            "id,law_id,original_filename,mime_type,size_bytes"
+        ).in_("law_id", law_ids).order("created_at"))
+        for item in attachments:
+            attachment_map.setdefault(int(item["law_id"]), []).append({
+                "id": int(item["id"]), "filename": item.get("original_filename") or "attachment",
+                "mime_type": item.get("mime_type") or "application/octet-stream",
+                "size_bytes": int(item.get("size_bytes") or 0),
+            })
+    for law in visible_laws:
+        law["attachments"] = attachment_map.get(int(law["id"]), [])
+    return {"sessions": sessions[::-1], "laws": visible_laws}
 
 
 def _notify_current_deputies(title: str, message: str, exclude_user_id: int | None = None) -> int:
