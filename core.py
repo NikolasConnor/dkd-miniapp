@@ -3298,10 +3298,24 @@ def president_create_duma_election(actor_id: int, title: str, starts_at: str, en
 
 
 def president_list_laws(actor_id: int) -> dict:
-    """Список законопроектов и решений, доступный действующему Президенту."""
+    """Список законопроектов для Президента вместе с приложениями к поступившим на подпись."""
     laws = rows(db().table("laws").select(
         "id,title,description,status,created_at"
     ).order("id", desc=True).limit(200))
+    law_ids = [int(law["id"]) for law in laws if law.get("id") is not None]
+    attachments = rows(db().table("duma_bill_attachments").select(
+        "id,law_id,original_filename,mime_type,size_bytes"
+    ).in_("law_id", law_ids).order("id")) if law_ids else []
+    by_law: dict[int, list[dict]] = {}
+    for item in attachments:
+        by_law.setdefault(int(item["law_id"]), []).append({
+            "id": int(item["id"]),
+            "filename": item.get("original_filename") or "Приложение",
+            "mime_type": item.get("mime_type") or "application/octet-stream",
+            "size_bytes": int(item.get("size_bytes") or 0),
+        })
+    for law in laws:
+        law["attachments"] = by_law.get(int(law["id"]), [])
     return {"laws": laws}
 
 def president_publish_law(actor_id: int, title: str, description: str) -> dict:
@@ -3568,7 +3582,16 @@ def upload_duma_bill_attachment(actor_id: int, law_id: int, data: bytes, filenam
 
 
 def get_duma_bill_attachment(actor_id: int, law_id: int, attachment_id: int) -> tuple[bytes, str, str]:
-    require_deputy({"id": int(actor_id)})
+    actor = {"id": int(actor_id)}
+    deputy_access = is_deputy(actor)
+    if not deputy_access and not is_president(actor):
+        raise DKDError(403, "Просматривать приложения могут депутаты и действующий Президент.")
+    law = one(db().table("laws").select("id,status").eq("id", int(law_id)).limit(1),
+              "Не удалось проверить законопроект.")
+    if not law:
+        raise DKDError(404, "Законопроект не найден.")
+    if not deputy_access and law.get("status") != "awaiting_president":
+        raise DKDError(403, "Президент может просматривать приложения только к законопроектам, поступившим на подпись.")
     if _duma_bill_author_id(_duma_events(), law_id) is None:
         raise DKDError(404, "Законопроект не найден.")
     item = one(db().table("duma_bill_attachments").select(
