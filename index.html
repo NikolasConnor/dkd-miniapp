@@ -362,9 +362,11 @@ function showVoteResultModal(type,title,message){
  modal.classList.remove('hidden');
 }
 function closeVoteResultModal(){$('voteResultModal')?.classList.add('hidden')}
+function apiHeaders(){const headers={};if(initData==='native-session'&&window.AndroidDKD?.hasSession?.()){headers['X-Telegram-Init-Data']='native-session'}else if(initData){headers['X-Telegram-Init-Data']=initData}return headers}
 async function api(url, opts={}) {
   const method=String(opts.method||'GET').toUpperCase();
-  const headers={'Content-Type':'application/json',...(opts.headers||{})};
+  const isFormData=typeof FormData!=='undefined'&&opts.body instanceof FormData;
+  const headers={...(isFormData?{}:{'Content-Type':'application/json'}),...(opts.headers||{}),...apiHeaders()};
   if(initData === 'native-session' && window.AndroidDKD?.hasSession?.()) {
     headers['X-Telegram-Init-Data']='native-session';
   } else if(initData) {
@@ -373,7 +375,7 @@ async function api(url, opts={}) {
   const request={
     method,
     headers,
-    body:opts.body===undefined?undefined:(typeof opts.body==='string'?opts.body:JSON.stringify(opts.body)),
+    body:opts.body===undefined?undefined:(isFormData?opts.body:(typeof opts.body==='string'?opts.body:JSON.stringify(opts.body))),
     cache:'no-store'
   };
   // После пробуждения бесплатного Render-инстанса и при кратком обрыве
