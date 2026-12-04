@@ -604,7 +604,7 @@ async function loadJudicial(){
  const el=$('judicialCases');if(!el)return;el.innerHTML='<div class="empty">Загрузка дел…</div>';
  try{
   const d=await api('/api/judicial/cases');await loadJudicialParticipants();const cases=d.cases||[];
-  const codebookNotice='<div class="notice" style="margin-bottom:14px"><strong>Свод кодексов ДКД · 83 статьи</strong><br>Уголовный, гражданский и семейный кодексы подключены к анализу ИИ-судьи как предварительный правовой ориентир. <strong>Ожидают подписи Президента — пока не вступили в силу.</strong> До официального опубликования проект не может быть самостоятельным основанием наказания или ограничения прав.</div>';
+  const codebookNotice='<div class="notice" style="margin-bottom:14px"><strong>Свод кодексов ДКД · 83 статьи</strong><br>Уголовный, гражданский и семейный кодексы подписаны Президентом и применяются ИИ-судьёй как действующая правовая основа рассмотрения дел.</div>';
   if(!cases.length){el.innerHTML=codebookNotice+'<div class="empty">У вас пока нет судебных дел.</div>';return}
   const uid=Number(state.profile?.user_id||0),labels={awaiting_response:'Ожидается ответ',ready_for_judge:'Готово к рассмотрению',decided:'Решение ИИ вынесено',appeal_pending:'Апелляция у администратора',closed:'Дело закрыто'};
   el.innerHTML=codebookNotice+cases.map(x=>{
