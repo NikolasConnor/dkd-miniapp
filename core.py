@@ -4362,7 +4362,29 @@ def list_judicial_participants() -> dict:
     return {"participants": [{"user_id": int(x["user_id"]), "full_name": x.get("full_name") or f"Участник {x['user_id']}"} for x in people if x.get("user_id") is not None]}
 
 
-def create_judicial_case(user: dict, defendant_user_id: int, title: str, claim_text: str) -> dict:
+def _judicial_evidence(case_id: int, signed_urls: bool = True) -> list[dict]:
+    items = rows(db().table("judicial_evidence").select(
+        "id,case_id,uploader_user_id,file_path,file_name,mime_type,file_size,sha256,created_at"
+    ).eq("case_id", case_id).order("created_at"))
+    out = []
+    for item in items:
+        row = dict(item)
+        if signed_urls:
+            signed = db().storage.from_("judicial-evidence").create_signed_url(row["file_path"], 3600)
+            if isinstance(signed, dict):
+                url = signed.get("signedURL") or signed.get("signedUrl") or signed.get("signed_url")
+            else:
+                url = getattr(signed, "signed_url", None) or getattr(signed, "signedURL", None)
+            if not url:
+                raise DKDError(502, "Не удалось открыть защищённое фото-доказательство.")
+            base = env("SUPABASE_URL").rstrip("/")
+            row["url"] = str(url) if str(url).startswith("http") else base + str(url)
+        out.append(row)
+    return out
+
+
+def create_judicial_case(user: dict, defendant_user_id: int, title: str, claim_text: str,
+                         evidence_files: list[dict] | None = None) -> dict:
     plaintiff_id = int(user["id"])
     if plaintiff_id == defendant_user_id:
         raise DKDError(422, "Нельзя подать иск против самого себя.")
@@ -4378,6 +4400,37 @@ def create_judicial_case(user: dict, defendant_user_id: int, title: str, claim_t
         "claim_text": claim_text.strip(),
         "status": "awaiting_response",
     }).select("*"))
+    uploaded_paths = []
+    try:
+        for item in evidence_files or []:
+            path = f"{int(result['id'])}/{uuid.uuid4().hex}.{item['extension']}"
+            db().storage.from_("judicial-evidence").upload(
+                path, item["content"],
+                {"content-type": item["mime_type"], "upsert": "false"}
+            )
+            uploaded_paths.append(path)
+            one(db().table("judicial_evidence").insert({
+                "case_id": int(result["id"]),
+                "uploader_user_id": plaintiff_id,
+                "file_path": path,
+                "file_name": item["file_name"],
+                "mime_type": item["mime_type"],
+                "file_size": len(item["content"]),
+                "sha256": hashlib.sha256(item["content"]).hexdigest(),
+            }).select("*"))
+    except Exception as exc:
+        log.exception("Judicial evidence upload failed")
+        if uploaded_paths:
+            try:
+                db().storage.from_("judicial-evidence").remove(uploaded_paths)
+            except Exception:
+                log.exception("Judicial evidence cleanup failed")
+        try:
+            db().table("judicial_cases").delete().eq("id", int(result["id"])).execute()
+        except Exception:
+            log.exception("Judicial case rollback failed")
+        raise DKDError(502, "Не удалось сохранить все фотографии. Иск не зарегистрирован; попробуйте ещё раз.") from exc
+    result["evidence"] = _judicial_evidence(int(result["id"])) if evidence_files else []
     return {"case": result, "message": "Иск зарегистрирован. Ответчик может представить свою позицию."}
 
 
@@ -4401,6 +4454,7 @@ def list_judicial_cases(user: dict, admin: bool = False) -> dict:
         row["defendant_name"] = _judicial_party_name(int(row["defendant_user_id"]))
         row["appeals"] = by_case.get(int(row["id"]), [])
         row["my_appeal_used"] = any(int(a["appellant_user_id"]) == uid for a in row["appeals"])
+        row["evidence"] = _judicial_evidence(int(row["id"]))
         out.append(row)
     return {"cases": out}
 
@@ -4485,16 +4539,26 @@ def judge_judicial_case(user: dict, case_id: int) -> dict:
         + "Не назначай штрафы, блокировки, отстранение или иные технически не реализованные меры; отмечай отсутствие механизма исполнения. "
         + "Будь беспристрастен: отделяй установленные факты от утверждений, учитывай позиции обеих сторон, "
         + "не выдумывай доказательства или статьи закона. Если материалов недостаточно, укажи это и вынеси осторожное решение. "
+        + "Фотографии анализируй как визуальные материалы: описывай только наблюдаемое, извлекай читаемый текст, сопоставляй с заявлениями сторон. "
+        + "Не считай изображение автоматически подлинным или неизменённым; не выводи дату, место, автора или причинность без независимого подтверждения. "
+        + "Отмечай возможный монтаж или неясность только как предположение. Фото само по себе не доказывает виновность. "
+        + "SHA-256 подтверждает неизменность загруженного файла после подачи, но не подлинность изображённой сцены. "
         + "Ответ строго на русском языке, с разделами: КРАТКОЕ СОДЕРЖАНИЕ, ПОЗИЦИИ СТОРОН, ОЦЕНКА ФАКТОВ, "
         + "ПРИМЕНИМЫЕ ЗАКОНЫ ДКД, РЕШЕНИЕ, ОБОСНОВАНИЕ, ПОРЯДОК АПЕЛЛЯЦИИ. "
         + "Укажи, что каждая сторона вправе подать одну апелляцию, которую рассматривает администратор ДКД."
     )
+    evidence = _judicial_evidence(case_id)
+    evidence_summary = "\\n".join(
+        f"- Фото {idx}: {item['file_name']}; MIME {item['mime_type']}; размер {item['file_size']} байт; SHA-256 {item['sha256']}"
+        for idx, item in enumerate(evidence, 1)
+    ) or "Фотографии к делу не приложены."
     case_input = (
-        f"Дело №{case_id}: {case.get('title')}\nИстец: {plaintiff_name}\nОтветчик: {defendant_name}\n"
-        f"Иск и доводы истца:\n{case.get('claim_text')}\n\n"
-        f"Ответ ответчика:\n{case.get('defendant_response')}\n\n"
-        f"Действующие подписанные законы ДКД:\n{law_context}\n\n"
-        f"{codebook_label}:\n{codebook_context}\n"
+        f"Дело №{case_id}: {case.get('title')}\\nИстец: {plaintiff_name}\\nОтветчик: {defendant_name}\\n"
+        f"Иск и доводы истца:\\n{case.get('claim_text')}\\n\\n"
+        f"Ответ ответчика:\\n{case.get('defendant_response')}\\n\\n"
+        f"Фотографии-доказательства (файлы сохранены в закрытом хранилище; SHA-256 зафиксирован):\\n{evidence_summary}\\n\\n"
+        f"Действующие подписанные законы ДКД:\\n{law_context}\\n\\n"
+        f"{codebook_label}:\\n{codebook_context}\\n"
         f"Статус свода кодексов: {codebook_status}"
     )
     decision = ""
@@ -4504,7 +4568,10 @@ def judge_judicial_case(user: dict, case_id: int) -> dict:
             "model": env("OPENROUTER_MODEL", "openai/gpt-4.1-mini"),
             "messages": [
                 {"role": "system", "content": instructions},
-                {"role": "user", "content": case_input},
+                {"role": "user", "content": (
+                    [{"type": "text", "text": case_input}] +
+                    [{"type": "image_url", "image_url": {"url": item["url"]}} for item in evidence]
+                )},
             ],
             "max_tokens": 1800,
         }).encode("utf-8")
@@ -4524,7 +4591,13 @@ def judge_judicial_case(user: dict, case_id: int) -> dict:
         request_body = json.dumps({
             "model": env("OPENAI_MODEL", "gpt-4.1-mini"),
             "instructions": instructions,
-            "input": case_input,
+            "input": [{
+                "role": "user",
+                "content": (
+                    [{"type": "input_text", "text": case_input}] +
+                    [{"type": "input_image", "image_url": item["url"], "detail": "high"} for item in evidence]
+                ),
+            }],
             "store": False,
             "max_output_tokens": 1800,
         }).encode("utf-8")

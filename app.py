@@ -9,7 +9,7 @@ import logging
 import os
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, Header, Request, UploadFile, File
+from fastapi import Depends, FastAPI, Header, Request, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
@@ -927,10 +927,7 @@ def admin_finalize_duma_law_votes(law_id: int, user: dict = Depends(admin_user))
 # Суд ДКД — иски, ответы, решения ИИ и апелляции
 # ----------------------------------------------------------------------------
 
-class JudicialCaseCreate(BaseModel):
-    defendant_user_id: int = Field(gt=0)
-    title: str = Field(min_length=3, max_length=160)
-    claim_text: str = Field(min_length=20, max_length=12000)
+# Судебные иски с фотографиями принимаются как multipart/form-data.
 
 
 class JudicialText(BaseModel):
@@ -957,8 +954,40 @@ def judicial_cases(user: dict = Depends(auth_user)):
 
 
 @app.post("/api/judicial/cases")
-def judicial_create_case(payload: JudicialCaseCreate, user: dict = Depends(auth_user)):
-    return core.create_judicial_case(user, payload.defendant_user_id, payload.title, payload.claim_text)
+async def judicial_create_case(
+    defendant_user_id: int = Form(..., gt=0),
+    title: str = Form(..., min_length=3, max_length=160),
+    claim_text: str = Form(..., min_length=20, max_length=12000),
+    evidence: list[UploadFile] = File(default=[]),
+    user: dict = Depends(auth_user),
+):
+    if len(evidence) > 5:
+        raise DKDError(422, "Можно приложить не более 5 фотографий.")
+    allowed = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif"}
+    signatures = {
+        "image/jpeg": lambda b: b.startswith(b"\\xff\\xd8\\xff"),
+        "image/png": lambda b: b.startswith(b"\\x89PNG\\r\\n\\x1a\\n"),
+        "image/gif": lambda b: b.startswith((b"GIF87a", b"GIF89a")),
+        "image/webp": lambda b: b.startswith(b"RIFF") and b[8:12] == b"WEBP",
+    }
+    files, total = [], 0
+    for upload in evidence:
+        if not upload.filename:
+            continue
+        mime_type = (upload.content_type or "").lower()
+        if mime_type not in allowed:
+            raise DKDError(415, "Поддерживаются только JPG, PNG, WEBP и GIF.")
+        content = await upload.read(8 * 1024 * 1024 + 1)
+        if not content or len(content) > 8 * 1024 * 1024:
+            raise DKDError(413, "Каждая фотография должна быть не больше 8 МБ.")
+        total += len(content)
+        if total > 25 * 1024 * 1024:
+            raise DKDError(413, "Общий размер фотографий не должен превышать 25 МБ.")
+        if not signatures[mime_type](content):
+            raise DKDError(415, "Содержимое файла не соответствует типу изображения.")
+        files.append({"file_name": upload.filename[:255], "mime_type": mime_type,
+                      "extension": allowed[mime_type], "content": content})
+    return core.create_judicial_case(user, defendant_user_id, title, claim_text, files)
 
 
 @app.post("/api/judicial/cases/{case_id}/response")
