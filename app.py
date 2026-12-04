@@ -965,8 +965,8 @@ async def judicial_create_case(
         raise DKDError(422, "Можно приложить не более 5 фотографий.")
     allowed = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif"}
     signatures = {
-        "image/jpeg": lambda b: b.startswith(b"\\xff\\xd8\\xff"),
-        "image/png": lambda b: b.startswith(b"\\x89PNG\\r\\n\\x1a\\n"),
+        "image/jpeg": lambda b: b.startswith(b"\xff\xd8\xff"),
+        "image/png": lambda b: b.startswith(b"\x89PNG\r\n\x1a\n"),
         "image/gif": lambda b: b.startswith((b"GIF87a", b"GIF89a")),
         "image/webp": lambda b: b.startswith(b"RIFF") and b[8:12] == b"WEBP",
     }
