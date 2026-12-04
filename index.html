@@ -195,6 +195,7 @@ input:focus,textarea:focus,select:focus{border-color:#2585c9!important;box-shado
         <div class="field"><label>Ответчик</label><select id="judicialDefendant" required><option value="">Загрузка участников…</option></select></div>
         <div class="field"><label>Предмет спора</label><input id="judicialTitle" minlength="3" maxlength="160" required></div>
         <div class="field"><label>Иск и доводы</label><textarea id="judicialClaim" minlength="20" maxlength="12000" required placeholder="Опишите обстоятельства, требования и доказательства"></textarea></div>
+        <div class="field"><label for="judicialEvidence">Фотографии-доказательства</label><input id="judicialEvidence" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple><p class="muted small">До 5 фотографий · JPG, PNG, WEBP или GIF · до 8 МБ каждая. ИИ опишет видимые детали и текст; подлинность снимка отдельно не подтверждается.</p><div id="judicialEvidencePreview" class="small muted"></div></div>
         <button class="btn primary">Зарегистрировать иск</button>
       </form>
       <div class="section-head"><h3>Мои судебные дела</h3></div><div id="judicialCases" class="list"><div class="empty">Загрузка…</div></div>
@@ -619,7 +620,24 @@ async function loadJudicial(){
   }).join('');
  }catch(e){showError(el,e)}
 }
-async function createJudicialCase(e){e.preventDefault();try{await api('/api/judicial/cases',{method:'POST',body:{defendant_user_id:Number($('judicialDefendant').value),title:$('judicialTitle').value.trim(),claim_text:$('judicialClaim').value.trim()}});notify('Иск зарегистрирован');e.target.reset();await loadJudicial()}catch(err){notify(err.message,'error')}}
+document.addEventListener('change',function(e){
+ if(e.target?.id!=='judicialEvidence')return;
+ const files=Array.from(e.target.files||[]),el=$('judicialEvidencePreview');
+ if(files.length>5){e.target.value='';if(el)el.textContent='Выбрано больше 5 файлов.';return}
+ if(el)el.textContent=files.length?files.map(f=>f.name+' · '+(f.size/1024/1024).toFixed(2)+' МБ').join(' / '):'Фотографии не выбраны.';
+});
+async function createJudicialCase(e){
+ e.preventDefault();
+ const files=Array.from($('judicialEvidence')?.files||[]);
+ if(files.length>5){notify('Можно приложить не более 5 фотографий','error');return}
+ const body=new FormData();
+ body.append('defendant_user_id',$('judicialDefendant').value);
+ body.append('title',$('judicialTitle').value.trim());
+ body.append('claim_text',$('judicialClaim').value.trim());
+ files.forEach(file=>body.append('evidence',file,file.name));
+ try{await api('/api/judicial/cases',{method:'POST',body});notify('Иск зарегистрирован'+(files.length?' · фотографии сохранены':''));e.target.reset();if($('judicialEvidencePreview'))$('judicialEvidencePreview').textContent='';await loadJudicial()}
+ catch(err){notify(err.message,'error')}
+}
 async function respondJudicial(e,id){e.preventDefault();try{await api('/api/judicial/cases/'+id+'/response',{method:'POST',body:{text:new FormData(e.target).get('text')}});notify('Ответ принят');await loadJudicial()}catch(err){notify(err.message,'error')}}
 async function judgeJudicialCase(id){if(!confirm('Передать дело ИИ-судье?'))return;try{notify('ИИ рассматривает дело…');await api('/api/judicial/cases/'+id+'/judge',{method:'POST',body:{}});notify('Решение опубликовано');await loadJudicial()}catch(err){notify(err.message,'error')}}
 async function appealJudicial(e,id){e.preventDefault();if(!confirm('Подать единственную апелляцию по этому делу?'))return;try{await api('/api/judicial/cases/'+id+'/appeals',{method:'POST',body:{appeal_text:new FormData(e.target).get('appeal_text')}});notify('Апелляция передана администратору');await loadJudicial()}catch(err){notify(err.message,'error')}}
