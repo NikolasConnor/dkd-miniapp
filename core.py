@@ -4548,17 +4548,17 @@ def judge_judicial_case(user: dict, case_id: int) -> dict:
         + "Укажи, что каждая сторона вправе подать одну апелляцию, которую рассматривает администратор ДКД."
     )
     evidence = _judicial_evidence(case_id)
-    evidence_summary = "\\n".join(
+    evidence_summary = "\n".join(
         f"- Фото {idx}: {item['file_name']}; MIME {item['mime_type']}; размер {item['file_size']} байт; SHA-256 {item['sha256']}"
         for idx, item in enumerate(evidence, 1)
     ) or "Фотографии к делу не приложены."
     case_input = (
-        f"Дело №{case_id}: {case.get('title')}\\nИстец: {plaintiff_name}\\nОтветчик: {defendant_name}\\n"
-        f"Иск и доводы истца:\\n{case.get('claim_text')}\\n\\n"
-        f"Ответ ответчика:\\n{case.get('defendant_response')}\\n\\n"
-        f"Фотографии-доказательства (файлы сохранены в закрытом хранилище; SHA-256 зафиксирован):\\n{evidence_summary}\\n\\n"
-        f"Действующие подписанные законы ДКД:\\n{law_context}\\n\\n"
-        f"{codebook_label}:\\n{codebook_context}\\n"
+        f"Дело №{case_id}: {case.get('title')}\nИстец: {plaintiff_name}\nОтветчик: {defendant_name}\n"
+        f"Иск и доводы истца:\n{case.get('claim_text')}\n\n"
+        f"Ответ ответчика:\n{case.get('defendant_response')}\n\n"
+        f"Фотографии-доказательства (файлы сохранены в закрытом хранилище; SHA-256 зафиксирован):\n{evidence_summary}\n\n"
+        f"Действующие подписанные законы ДКД:\n{law_context}\n\n"
+        f"{codebook_label}:\n{codebook_context}\n"
         f"Статус свода кодексов: {codebook_status}"
     )
     decision = ""
