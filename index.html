@@ -604,9 +604,10 @@ async function loadJudicial(){
  const el=$('judicialCases');if(!el)return;el.innerHTML='<div class="empty">Загрузка дел…</div>';
  try{
   const d=await api('/api/judicial/cases');await loadJudicialParticipants();const cases=d.cases||[];
-  if(!cases.length){el.innerHTML='<div class="empty">У вас пока нет судебных дел.</div>';return}
+  const codebookNotice='<div class="notice" style="margin-bottom:14px"><strong>Свод кодексов ДКД · 83 статьи</strong><br>Уголовный, гражданский и семейный кодексы подключены к анализу ИИ-судьи как предварительный правовой ориентир. <strong>Ожидают подписи Президента — пока не вступили в силу.</strong> До официального опубликования проект не может быть самостоятельным основанием наказания или ограничения прав.</div>';
+  if(!cases.length){el.innerHTML=codebookNotice+'<div class="empty">У вас пока нет судебных дел.</div>';return}
   const uid=Number(state.profile?.user_id||0),labels={awaiting_response:'Ожидается ответ',ready_for_judge:'Готово к рассмотрению',decided:'Решение ИИ вынесено',appeal_pending:'Апелляция у администратора',closed:'Дело закрыто'};
-  el.innerHTML=cases.map(x=>{
+  el.innerHTML=codebookNotice+cases.map(x=>{
    const id=Number(x.id),pl=uid===Number(x.plaintiff_user_id),df=uid===Number(x.defendant_user_id);
    let actions='';
    if(df&&x.status==='awaiting_response')actions+='<form class="form" onsubmit="respondJudicial(event,'+id+')"><label class="muted small">Ваш ответ</label><textarea name="text" minlength="20" maxlength="12000" required></textarea><button class="btn primary">Отправить ответ</button></form>';
